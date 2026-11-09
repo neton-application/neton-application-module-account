@@ -16,9 +16,11 @@ import neton.database.api.DbContext
  * 调用方把它包进 `db.transaction {}` 时失败能一起回滚。直接用 `SqlxDatabase.require()`
  * 绕开了会话 —— 实测客服进线 10 路并发时顾客行回滚了、guest 却落了 10 行。
  *
- * 仅 `AccountAuthLogic` 自动注册分支与 `AccountGuestLogic` 调用，作为 fork-divergent 代码集中在一处。
+ * `AccountAuthLogic` 自动注册分支、`AccountGuestLogic`、以及 organization 模块的
+ * 负责人/成员初始化（SPEC organization-integration §7.1）都走这里 —— 全系统「按指定 id
+ * 写 account_users」只有这一处实现，避免各模块复制原生 INSERT 后与 schema 漂移。
  */
-internal suspend fun insertAccountWithProvidedId(db: DbContext, member: Account): Account {
+suspend fun insertAccountWithProvidedId(db: DbContext, member: Account): Account {
     val now = Clock.System.now().toEpochMilliseconds()
     val sql = """
         INSERT INTO account_users (
