@@ -11,6 +11,8 @@ import controller.app.auth.dto.RequiredAction
 import enums.SmsScene
 import model.Account
 import table.AccountTable
+import setting.SystemSettingKeys
+import setting.currentValue
 import controller.app.auth.dto.AccountLoginRequest
 import controller.app.auth.dto.AccountLoginResponse
 import neton.database.dsl.*
@@ -462,6 +464,11 @@ class AccountAuthLogic(
         inviteCode: String?,
         buildMember: suspend () -> Account,
     ): Account {
+        // 全局注册开关（SPEC organization-integration §7.6）：关闭后所有自助注册路径
+        // （用户名注册、验证码登录自动注册）一律拒绝；后台/组织 provisioning 不走此漏斗，不受影响。
+        if (!SystemSettingKeys.REGISTER_ENABLED.currentValue()) {
+            throw BadRequestException(E.REGISTER_MODE_DISABLED)
+        }
         val context = port.AccountRegistrationContext(
             mode = mode,
             identifierMasked = identifierMasked,
