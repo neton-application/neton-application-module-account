@@ -66,6 +66,8 @@ data class AccountTokenBundle(
     val deviceCreated: Boolean,
     val scope: List<String>,
     val issuer: String,
+    /** 本次登录的会话 id（token 的 `ssn`）；活跃会话台账按它归集与精确吊销。外部后端可不提供。 */
+    val sessionId: String? = null,
 )
 
 /** 资料变更事件(作为 adapter 回调入参,定义在 member,不引入独立总线)。 */

@@ -43,6 +43,8 @@ class AccountAuthLogic(
     private val throttle: security.LoginThrottle = security.LoginThrottle(null),
     /** 注销时清理账号偏好；未装配（测试或裁剪部署）时跳过。 */
     private val preferences: AccountPreferenceLogic? = null,
+    /** 活跃会话台账：登录落锚点行；未装配（测试或裁剪部署）时跳过。 */
+    private val accessSessions: AccountAccessSessionLogic? = null,
 ) {
 
     /** 记一次凭据失败；跨来源失败多了只记安全事件，不锁号（spec auth-abuse-protection §4.1）。 */
@@ -655,6 +657,8 @@ class AccountAuthLogic(
             ),
         )
         loginDeviceLogic?.record(uid, bundle.deviceId, device, remoteIp.normalizedIp())
+        // 活跃会话台账：登录锚点行（ssn 由身份后端签进 token）。best-effort，不阻断登录。
+        accessSessions?.recordLogin(uid, bundle.sessionId, device?.platform, remoteIp.normalizedIp())
         // R8.4a：注入 Post-login Required Actions。token 签发不感知它们;application 层计算后随响应下发。
         val actions = requiredActionsLogic.computeForUid(uid)
         return bundle.toMemberLoginResponse(actions)

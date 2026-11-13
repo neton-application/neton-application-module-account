@@ -209,7 +209,7 @@ class BuiltinAccountIdentityAdapter(
             userId = memberId, accessToken = access, refreshToken = refresh,
             expiresIn = ACCESS_TTL_SECONDS, refreshExpiresIn = REFRESH_TTL_SECONDS,
             deviceId = deviceId, sessionVersion = sessionVersion, deviceCreated = deviceCreated,
-            scope = SCOPE, issuer = ISSUER,
+            scope = SCOPE, issuer = ISSUER, sessionId = sessionId,
         )
     }
 }

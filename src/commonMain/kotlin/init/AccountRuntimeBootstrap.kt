@@ -1,6 +1,8 @@
 package init
 
 import neton.core.component.NetonContext
+import neton.core.http.RouteSelector
+import neton.core.http.routeLifecycle
 import neton.logging.LoggerFactory
 import neton.redis.RedisClient
 import logic.SocialUserLogic
@@ -54,6 +56,15 @@ object AccountRuntimeBootstrap {
             db = db,
         )
         ctx.bind(AccountLoginDeviceLogic::class, loginDeviceLogic)
+        // 活跃会话台账：登录锚点 + 访问 IP 变化追加 + 按 ssn 精确注销。归属地反查复用 infra 的
+        // IpRegionResolver（未装配则 region 留空）；吊销复用 system 的 SessionRevocation。
+        val accessSessionLogic = AccountAccessSessionLogic(
+            log = loggerFactory.get("logic.account-access-session"),
+            db = db,
+            revocation = ctx.get(security.SessionRevocation::class),
+            ipRegions = ctx.getOrNull(contract.core.IpRegionResolver::class),
+        )
+        ctx.bind(AccountAccessSessionLogic::class, accessSessionLogic)
         // 游客开通：依赖 identityAdapter，所以不能用 @Logic（KSP 顺序是 logics 早于 bootstrap）
         // 把本模块的配置定义登记进注册表。各模块各自登记，装配层不必知道谁有哪些配置。
         ctx.getOrNull(setting.SettingDefinitionRegistry::class)?.register(setting.AccountSettingKeys.definitions)
@@ -93,6 +104,7 @@ object AccountRuntimeBootstrap {
             extensions = extensions,
             loginDeviceLogic = loginDeviceLogic,
             preferences = preferenceLogic,
+            accessSessions = accessSessionLogic,
         ))
         ctx.bind(AccountProfileLogic::class, AccountProfileLogic(
             log = loggerFactory.get("logic.account-profile"),
@@ -100,5 +112,10 @@ object AccountRuntimeBootstrap {
             appFileLogic = appFileLogic,
             identityAdapter = identityAdapter,
         ))
+        // 访问 IP 记录器：around 拦截 app 组（在安全之后运行，能拿到 account 身份 + 可信 clientAddress
+        // + UA）。请求路径只入队不阻塞，单 worker 异步落库；登录锚点行由 AccountAuthLogic 同步写。
+        val accessRecorder = AccessSessionRecorder(loggerFactory.get("account.access-session"), accessSessionLogic)
+        ctx.routeLifecycle().intercept("account.access-session", accessRecorder, RouteSelector(group = "app"))
+        ctx.lifecycle.register("account-access-session", accessRecorder)
     }
 }

@@ -30,6 +30,10 @@ object AccountErrorCodes {
     /** deviceId 不是小写带连字符的 UUID v4（见 [AccountDeviceId]）。 */
     const val INVALID_DEVICE_ID = "INVALID_DEVICE_ID"
 
+    // ---- 活跃会话 ----
+    /** 按会话精确吊销需要 Redis（SessionRevocation）；未装配时无法只踢一个会话。 */
+    const val SESSION_REVOKE_UNAVAILABLE = "SESSION_REVOKE_UNAVAILABLE"
+
     // ---- 手机号 ----
     /** 手机号格式不对（用户身份手机号要求 E.164，如 `+8615000000000`）或为空。 */
     const val INVALID_MOBILE = "INVALID_MOBILE"
