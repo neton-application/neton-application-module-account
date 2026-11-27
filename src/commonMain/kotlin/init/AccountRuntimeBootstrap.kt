@@ -26,7 +26,8 @@ object AccountRuntimeBootstrap {
         val jwt = ctx.get(JwtAuthenticator::class)
         val db = ctx.get(neton.database.api.DbContext::class)
         ctx.bindIfAbsent(AccountIdentityAdapter::class,
-            BuiltinAccountIdentityAdapter(jwt = jwt, db = db, revocation = ctx.get(security.SessionRevocation::class)))
+            BuiltinAccountIdentityAdapter(jwt = jwt, db = db, revocation = ctx.get(security.SessionRevocation::class),
+                log = loggerFactory.get("auth.account")))
         val identityAdapter = ctx.get(AccountIdentityAdapter::class)
         // 公开资料批量读取：默认读本库 account_users；资料真源在别处的产品 / 适配器先绑定即可覆盖。
         ctx.bindIfAbsent(port.AccountProfileReader::class, impl.AccountTableProfileReader(db))

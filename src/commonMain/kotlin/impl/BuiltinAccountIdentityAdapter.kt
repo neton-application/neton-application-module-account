@@ -18,6 +18,7 @@ import port.RefreshMemberTokenCommand
 import neton.core.http.HttpException
 import neton.core.http.NetonErrorCode
 import neton.database.api.DbContext
+import neton.logging.Logger
 import neton.database.dsl.*
 import setting.AccountSettingKeys
 import setting.currentValue
@@ -42,6 +43,7 @@ class BuiltinAccountIdentityAdapter(
     private val jwt: JwtAuthenticator,
     private val db: DbContext,
     private val revocation: SessionRevocation = SessionRevocation(null),
+    private val log: Logger? = null,
 ) : AccountIdentityAdapter {
 
     companion object {
@@ -205,6 +207,7 @@ class BuiltinAccountIdentityAdapter(
                 "sid" to sessionVersion, "did" to deviceId,
             ),
         )
+        log?.info("auth.account.issued", mapOf("userId" to memberId))
         return AccountTokenBundle(
             userId = memberId, accessToken = access, refreshToken = refresh,
             expiresIn = ACCESS_TTL_SECONDS, refreshExpiresIn = REFRESH_TTL_SECONDS,
