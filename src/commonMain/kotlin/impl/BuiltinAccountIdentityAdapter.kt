@@ -157,7 +157,17 @@ class BuiltinAccountIdentityAdapter(
             throw HttpException(NetonErrorCode.REFRESH_TOKEN_REVOKED, AccountErrorCodes.REFRESH_TOKEN_REVOKED)
         }
         val deviceId = AccountDeviceId.require(command.deviceId, "deviceId")
-        return buildBundle(memberId, deviceId, sessionVersion, deviceCreated = false, sessionId = sessionId)
+        // Redis redemption is outside the transaction. Fence the final signature
+        // against account-wide revocation, including a version bump during redemption.
+        return db.transaction {
+            if (fetchAll(
+                    "SELECT id FROM account_users WHERE id = :id AND status = :status " +
+                        "AND session_version = :version FOR SHARE",
+                    mapOf("id" to memberId, "status" to AccountStatus.NORMAL, "version" to sessionVersion),
+                ).isEmpty()
+            ) throw HttpException(NetonErrorCode.REFRESH_TOKEN_EXPIRED, AccountErrorCodes.REFRESH_TOKEN_EXPIRED)
+            buildBundle(memberId, deviceId, sessionVersion, deviceCreated = false, sessionId = sessionId)
+        }
     }
 
     override suspend fun acceptsAccessToken(memberId: Long, sessionVersion: Long, sessionId: String?): Boolean {
