@@ -254,8 +254,8 @@ class AccountAccessSessionDbTest {
             assertFalse(logic.page(8, 1, 20, null).list[0].revoked)
             assertEquals(0, logic.revoke(7, listOf(foreign)))
 
-            // 幂等 + 去重：同一 ssn 重复出现只算一次，重复注销仍返回本人会话数。
-            assertEquals(1, logic.revoke(7, listOf(s1, s1)))
+            // 已经吊销的会话即使重复出现，也不再计入本次新增数。
+            assertEquals(0, logic.revoke(7, listOf(s1, s1)))
         } finally {
             redis.close()
         }

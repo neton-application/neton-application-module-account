@@ -203,16 +203,17 @@ class AccountAccessSessionLogic(
         if (!revocation.available) {
             throw HttpException(NetonErrorCode.SERVICE_UNAVAILABLE, AccountErrorCodes.SESSION_REVOKE_UNAVAILABLE)
         }
+        var revoked = 0
         for (ssn in owned) {
             // 先吊销（权威），再标记台账（展示）；标记失败也不影响会话已失效。
-            revocation.revokeSession(REALM, ssn, REVOKE_TTL_SECONDS)
+            if (revocation.revokeSessionIfActive(REALM, ssn, REVOKE_TTL_SECONDS)) revoked++
             db.execute(
                 "UPDATE account_access_sessions SET revoked = 1 WHERE user_id = :userId AND session_id = :ssn",
                 mapOf("userId" to userId, "ssn" to ssn),
             )
         }
-        log.info("account.access_session.revoked", mapOf("userId" to userId, "count" to owned.size))
-        return owned.size
+        log.info("account.access_session.revoked", mapOf("userId" to userId, "count" to revoked))
+        return revoked
     }
 
     private suspend fun regionOf(ip: String?): String? {
