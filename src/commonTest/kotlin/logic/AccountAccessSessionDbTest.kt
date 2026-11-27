@@ -240,6 +240,9 @@ class AccountAccessSessionDbTest {
             // 注销 s1：两行一起标记，Redis 精确吊销；s2 不受影响。
             assertEquals(1, logic.revoke(7, listOf(s1)))
             assertTrue(revocation.isRevoked("account", s1))
+            // An access accepted before revocation may reach the recorder afterwards.
+            val late = logic.appendAccess(7, s1, "web", "5.5.5.5", "UA")
+            assertTrue(logic.page(7, 1, 1, null).list.single().let { it.id == late && it.revoked })
             assertTrue(logic.page(7, 1, 20, null).list.filter { it.sessionId == s1 }.all { it.revoked })
             assertFalse(revocation.isRevoked("account", s2))
             assertTrue(logic.page(7, 1, 20, null).list.filter { it.sessionId == s2 }.all { !it.revoked })

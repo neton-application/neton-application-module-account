@@ -146,8 +146,13 @@ class AccountAccessSessionLogic(
         if (total == 0L) return PageResponse(emptyList(), 0, page, size, 0)
         val list = db.fetchAll(
             """
-            SELECT id, session_id, client_type, ip, region, kind, revoked, created_at, last_seen_at
-            FROM account_access_sessions
+            SELECT id, session_id, client_type, ip, region, kind, created_at, last_seen_at,
+                   CASE WHEN revoked = 1 OR EXISTS (
+                       SELECT 1 FROM account_access_sessions marked
+                       WHERE marked.user_id = observation.user_id
+                         AND marked.session_id = observation.session_id AND marked.revoked = 1
+                   ) THEN 1 ELSE 0 END AS revoked
+            FROM account_access_sessions observation
             WHERE user_id = :userId
             ORDER BY created_at DESC, id DESC
             LIMIT :limit OFFSET :offset
