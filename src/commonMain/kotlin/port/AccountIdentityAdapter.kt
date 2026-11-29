@@ -50,6 +50,9 @@ interface AccountIdentityAdapter {
      */
     suspend fun acceptsAccessToken(memberId: Long, sessionVersion: Long, sessionId: String?): Boolean = false
 
+    /** Opt-in for an existing managed login; default external adapters never advance local state. */
+    suspend fun touchSession(memberId: Long, sessionVersion: Long, sessionId: String, absolute: Long, credential: Long): Long? = null
+
     /**
      * 退出当前会话（评审 R04）：只让这一次登录失效，其他设备不受影响。
      * [sessionId] 是本应用令牌的 `ssn`，[deviceId] 是外部令牌（如 PrivChat 统一令牌）的设备。

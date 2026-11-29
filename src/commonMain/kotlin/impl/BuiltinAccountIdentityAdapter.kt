@@ -110,7 +110,9 @@ class BuiltinAccountIdentityAdapter(
             }
         }
 
-        return buildBundle(command.memberId, deviceId, sessionVersion, deviceCreated = false, sessionId = SessionRevocation.newId())
+        val sessionId = SessionRevocation.newId()
+        val absolute = revocation.openSlidingSession(REALM, sessionId, REFRESH_TTL_SECONDS)
+        return buildBundle(command.memberId, deviceId, sessionVersion, sessionId, absolute, Clock.System.now().epochSeconds)
     }
 
     /**
@@ -145,30 +147,38 @@ class BuiltinAccountIdentityAdapter(
         val sessionVersion = account.sessionVersion
         val sessionId = verified.claimString(SessionRevocation.SESSION_CLAIM)
             ?: throw HttpException(NetonErrorCode.REFRESH_TOKEN_EXPIRED, AccountErrorCodes.REFRESH_TOKEN_EXPIRED)
-        if (revocation.isRevoked(REALM, sessionId)) {
-            throw HttpException(NetonErrorCode.REFRESH_TOKEN_REVOKED, AccountErrorCodes.REFRESH_TOKEN_REVOKED)
-        }
+        val absolute = verified.claimString(SessionRevocation.ABSOLUTE_CLAIM)?.toLongOrNull()
+        val credential = verified.claimString("exp")?.toLongOrNull()
+            ?: throw HttpException(NetonErrorCode.REFRESH_TOKEN_EXPIRED, AccountErrorCodes.REFRESH_TOKEN_EXPIRED)
         // 刷新令牌只能换一次：并发窗口外的重复使用说明它被复制了，整个会话作废（评审 R04）。
         val jti = verified.claimString(SessionRevocation.TOKEN_ID_CLAIM)
             ?: throw HttpException(NetonErrorCode.REFRESH_TOKEN_EXPIRED, AccountErrorCodes.REFRESH_TOKEN_EXPIRED)
-        val nowSeconds = Clock.System.now().toEpochMilliseconds() / 1000
-        if (revocation.claimRefresh(REALM, jti, REFRESH_TTL_SECONDS, nowSeconds) == SessionRevocation.RefreshUse.REUSED) {
-            revocation.revokeSession(REALM, sessionId, REFRESH_TTL_SECONDS)
-            throw HttpException(NetonErrorCode.REFRESH_TOKEN_REVOKED, AccountErrorCodes.REFRESH_TOKEN_REVOKED)
-        }
         val deviceId = AccountDeviceId.require(command.deviceId, "deviceId")
-        // Redis redemption is outside the transaction. Fence the final signature
-        // against account-wide revocation, including a version bump during redemption.
-        return db.transaction {
-            if (fetchAll(
-                    "SELECT id FROM account_users WHERE id = :id AND status = :status " +
-                        "AND session_version = :version FOR SHARE",
-                    mapOf("id" to memberId, "status" to AccountStatus.NORMAL, "version" to sessionVersion),
-                ).isEmpty()
-            ) throw HttpException(NetonErrorCode.REFRESH_TOKEN_EXPIRED, AccountErrorCodes.REFRESH_TOKEN_EXPIRED)
-            buildBundle(memberId, deviceId, sessionVersion, deviceCreated = false, sessionId = sessionId)
-        }
+        val issuedAt = withGeneration(memberId, sessionVersion) {
+            val now = Clock.System.now().epochSeconds
+            if (now >= credential) return@withGeneration null
+            when (revocation.claimRefresh(REALM, jti, REFRESH_TTL_SECONDS, now, sessionId, absolute, credential)) {
+                SessionRevocation.RefreshUse.FIRST -> now
+                SessionRevocation.RefreshUse.INVALID -> throw HttpException(NetonErrorCode.REFRESH_TOKEN_REVOKED, AccountErrorCodes.REFRESH_TOKEN_REVOKED)
+                SessionRevocation.RefreshUse.REUSED -> {
+                    revocation.revokeSession(REALM, sessionId, REFRESH_TTL_SECONDS)
+                    throw HttpException(NetonErrorCode.REFRESH_TOKEN_REVOKED, AccountErrorCodes.REFRESH_TOKEN_REVOKED)
+                }
+            }
+        } ?: throw HttpException(NetonErrorCode.REFRESH_TOKEN_EXPIRED, AccountErrorCodes.REFRESH_TOKEN_EXPIRED)
+        return buildBundle(memberId, deviceId, sessionVersion, sessionId, absolute, issuedAt)
     }
+
+    private suspend fun <T> withGeneration(memberId: Long, version: Long, action: suspend () -> T): T? = db.transaction {
+        if (fetchAll(
+                "SELECT id FROM account_users WHERE id = :id AND status = :status AND session_version = :version FOR SHARE",
+                mapOf("id" to memberId, "status" to AccountStatus.NORMAL, "version" to version),
+            ).isEmpty()
+        ) null else action()
+    }
+
+    override suspend fun touchSession(memberId: Long, sessionVersion: Long, sessionId: String, absolute: Long, credential: Long): Long? =
+        withGeneration(memberId, sessionVersion) { revocation.touchIdle(REALM, memberId, sessionVersion, sessionId, absolute, credential) }
 
     override suspend fun acceptsAccessToken(memberId: Long, sessionVersion: Long, sessionId: String?): Boolean {
         val account = AccountTable.get(memberId) ?: return false
@@ -187,8 +197,11 @@ class BuiltinAccountIdentityAdapter(
 
     /** 内置后端的会话就是 session_version：bump 一次，所有已签发的令牌立即失效。 */
     override suspend fun revokeAllSessions(memberId: Long, reason: String) {
-        AccountTable.query { where { Account::id eq memberId } }
-            .update { increment(Account::sessionVersion) }
+        val generation = db.fetchAll(
+            "UPDATE account_users SET session_version = session_version + 1 WHERE id = :id RETURNING session_version",
+            mapOf("id" to memberId),
+        ).firstOrNull()?.long("session_version") ?: return
+        revocation.notifyAccountRevoked(REALM, memberId, generation)
     }
 
     override suspend fun onPasswordChanged(event: AccountPasswordChangedEvent) {
@@ -198,16 +211,21 @@ class BuiltinAccountIdentityAdapter(
     }
 
     private fun buildBundle(
-        memberId: Long, deviceId: String, sessionVersion: Long, deviceCreated: Boolean, sessionId: String,
+        memberId: Long, deviceId: String, sessionVersion: Long, sessionId: String, absolute: Long?, issuedAt: Long,
     ): AccountTokenBundle {
         val uid = UserId(memberId.toULong())
+        val accessEnd = minOf(issuedAt + ACCESS_TTL_SECONDS, absolute ?: Long.MAX_VALUE)
+        val refreshEnd = minOf(issuedAt + REFRESH_TTL_SECONDS, absolute ?: Long.MAX_VALUE)
+        val now = Clock.System.now().epochSeconds
+        if (now >= accessEnd) throw HttpException(NetonErrorCode.REFRESH_TOKEN_EXPIRED, AccountErrorCodes.REFRESH_TOKEN_EXPIRED)
+        val window = mapOf("iat" to issuedAt) + (absolute?.let { mapOf(SessionRevocation.ABSOLUTE_CLAIM to it) } ?: emptyMap())
         val access = jwt.createToken(
             userId = uid, expiresInSeconds = ACCESS_TTL_SECONDS,
             extraClaims = mapOf(
                 TokenRealm.CLAIM to REALM, TokenRealm.TYPE_CLAIM to TokenRealm.TYPE_ACCESS,
                 SessionRevocation.SESSION_CLAIM to sessionId, SessionRevocation.TOKEN_ID_CLAIM to SessionRevocation.newId(),
                 "sid" to sessionVersion, "did" to deviceId, "scope" to "user",
-            ),
+            ) + window + ("exp" to accessEnd),
         )
         val refresh = jwt.createToken(
             userId = uid, expiresInSeconds = REFRESH_TTL_SECONDS,
@@ -215,13 +233,13 @@ class BuiltinAccountIdentityAdapter(
                 TokenRealm.CLAIM to REALM, TokenRealm.TYPE_CLAIM to TokenRealm.TYPE_REFRESH,
                 SessionRevocation.SESSION_CLAIM to sessionId, SessionRevocation.TOKEN_ID_CLAIM to SessionRevocation.newId(),
                 "sid" to sessionVersion, "did" to deviceId,
-            ),
+            ) + window + ("exp" to refreshEnd),
         )
         log?.info("auth.account.issued", mapOf("userId" to memberId))
         return AccountTokenBundle(
             userId = memberId, accessToken = access, refreshToken = refresh,
-            expiresIn = ACCESS_TTL_SECONDS, refreshExpiresIn = REFRESH_TTL_SECONDS,
-            deviceId = deviceId, sessionVersion = sessionVersion, deviceCreated = deviceCreated,
+            expiresIn = accessEnd - now, refreshExpiresIn = refreshEnd - now,
+            deviceId = deviceId, sessionVersion = sessionVersion, deviceCreated = false,
             scope = SCOPE, issuer = ISSUER, sessionId = sessionId,
         )
     }

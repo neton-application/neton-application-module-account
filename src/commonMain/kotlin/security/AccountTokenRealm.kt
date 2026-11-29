@@ -15,23 +15,39 @@ import port.AccountIdentityAdapter
  */
 class AccountTokenRealm(
     private val adapter: () -> AccountIdentityAdapter,
+    private val revocation: SessionRevocation? = null,
 ) : TokenRealm {
     override val name: String = BuiltinAccountIdentityAdapter.REALM
     override val routeGroups: Set<String> = setOf("app", "manage")
     override val acceptsExternalTokens: Boolean = true
 
-    override suspend fun resolve(token: VerifiedJwtToken): Identity? {
+    override suspend fun resolve(token: VerifiedJwtToken): Identity? = resolve(token, socket = false)
+
+    override suspend fun resolveForWebSocket(token: VerifiedJwtToken): Identity? = resolve(token, socket = true)
+
+    private suspend fun resolve(token: VerifiedJwtToken, socket: Boolean): Identity? {
         if (token.claimString(TokenRealm.TYPE_CLAIM) != TokenRealm.TYPE_ACCESS) return null
         val memberId = token.identity.userId.value.toLong()
         val sid = token.claimString("sid")?.toLongOrNull() ?: return null
         val sessionId = token.claimString(SessionRevocation.SESSION_CLAIM)
-        if (!adapter().acceptsAccessToken(memberId, sid, sessionId)) return null
-        return RealmIdentity(
+        val authority = adapter()
+        if (!authority.acceptsAccessToken(memberId, sid, sessionId)) return null
+        val absolute = token.claimString(SessionRevocation.ABSOLUTE_CLAIM)?.toLongOrNull()
+        val credential = token.claimString("exp")?.toLongOrNull() ?: return null
+        if (absolute != null && (sessionId == null || revocation?.idleDeadline(name, sessionId, absolute, credential) == null)) return null
+        val identity = RealmIdentity(
             userId = token.identity.userId,
             roles = token.identity.roles,
             permissions = token.identity.permissions,
             realm = name,
             sessionId = sessionId,
         )
+        if (!socket) return identity
+        val touch: (suspend () -> Long?)? = if (sessionId == null || absolute == null) null else {
+            { authority.touchSession(memberId, sid, sessionId, absolute, credential) }
+        }
+        return identity.bindSocketLogin(token, revocation, sid, touch) {
+            sessionId != null && authority.acceptsAccessToken(memberId, sid, sessionId)
+        }
     }
 }
