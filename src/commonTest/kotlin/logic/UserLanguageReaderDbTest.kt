@@ -89,11 +89,11 @@ class UserLanguageReaderDbTest {
 
     private suspend fun migrate(db: DbContext) {
         val engine = MigrationEngine(db, MigrationConfig(dialect = MigrationDialect.POSTGRESQL))
-        listOf(SystemMigrationResources.sources, InfraMigrationResources.sources, AccountMigrationResources.sources).forEach { sources ->
-            when (val r = engine.run(MigrationCommand.UP, sources)) {
-                is MigrationResult.Up -> if (!r.ok) fail("migration failed at ${r.failedAt}")
-                else -> fail("unexpected migration result: $r")
-            }
+        // Validate the complete migration history in a single plan.
+        val sources = SystemMigrationResources.sources + InfraMigrationResources.sources + AccountMigrationResources.sources
+        when (val r = engine.run(MigrationCommand.UP, sources)) {
+            is MigrationResult.Up -> if (!r.ok) fail("migration failed at ${r.failedAt}")
+            else -> fail("unexpected migration result: $r")
         }
     }
 

@@ -189,7 +189,7 @@ class AccountPreferenceHttpDispatchTest {
             .usernameLogin("i18n-fixture", password, LoginDeviceInfo(deviceId = "bb7e5423-3533-4ecd-8ef1-6c79f10a9dd2"), "127.0.0.1")
         accountAccessToken = login.accessToken
         val registry = TokenRealmRegistry()
-        registry.register(security.AccountTokenRealm { adapter })
+        registry.register(security.AccountTokenRealm(adapter = { adapter }))
         val authenticator = RealmAuthenticator(jwt, null, registry, "Authorization", "Bearer ", "neton_session")
         val guard = DefaultGuardImpl()
         ctx.bind(
@@ -268,11 +268,11 @@ class AccountPreferenceHttpDispatchTest {
 
     private suspend fun migrate(db: DbContext) {
         val engine = MigrationEngine(db, MigrationConfig(dialect = MigrationDialect.POSTGRESQL))
-        listOf(SystemMigrationResources.sources, InfraMigrationResources.sources, AccountMigrationResources.sources).forEach { sources ->
-            when (val r = engine.run(MigrationCommand.UP, sources)) {
-                is MigrationResult.Up -> if (!r.ok) fail("migration failed at ${r.failedAt}")
-                else -> fail("unexpected migration result: $r")
-            }
+        // Validate the complete migration history in a single plan.
+        val sources = SystemMigrationResources.sources + InfraMigrationResources.sources + AccountMigrationResources.sources
+        when (val r = engine.run(MigrationCommand.UP, sources)) {
+            is MigrationResult.Up -> if (!r.ok) fail("migration failed at ${r.failedAt}")
+            else -> fail("unexpected migration result: $r")
         }
     }
 }
