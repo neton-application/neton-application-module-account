@@ -1,7 +1,7 @@
 # MEMBER-IDENTITY-ADAPTER-SPEC (v1 minimal)
 
 > 状态:DRAFT(评审中,**未编码**)。立项 2026-06-15,2026-06-15 **收窄**(原 draft 过度设计,已废弃完整身份平台方案)。
-> 真身仓:`privchat-application-module-member`(privchat-platform);`Neton/neton-application-module-member` 镜像**冻结不动**。
+> 账号身份接口由 neton-application/neton-application-module-account 维护。PrivChat 适配器位于 neton-application/neton-application-module-privchat。下文记录早期从 member 拆分的过程。
 
 ---
 
@@ -152,7 +152,7 @@ member 通用化后 member admin 页通用。能力差异用一个 capability �
 1. 绑定:`member_users` 字段,**不建独立表** ✅
 2. builtin token:**沿用现有内置机制**,不新做 RS256 ✅
 3. 事件:定义在 member 包(作为 adapter 回调入参),**不抽框架总线** ✅
-4. 仓:在 `privchat-application-module-member` 推进,Neton 镜像冻结 ✅
+4. 现行实现见 `src/commonMain/kotlin/port/AccountIdentityAdapter.kt`。
 5. mode:叫 `builtin`/`privchat`,v1 只做**配置选择 + adapter 校验**,无 DB 锁 ✅
 
 ---
